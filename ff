@@ -1,0 +1,1754 @@
+# productiva_supabase.py
+# App completa integrada a Supabase (PROJECT_URL + ANON_KEY incluidos tal como solicitaste)
+
+import tkinter as tk
+from tkinter import messagebox, simpledialog, filedialog
+import ttkbootstrap as ttk
+from ttkbootstrap.constants import *
+import os
+import json
+from datetime import datetime, date
+from collections import defaultdict, OrderedDict
+import matplotlib.pyplot as plt
+from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
+import random
+import string
+import openpyxl
+from openpyxl import Workbook, load_workbook
+from ttkbootstrap.widgets import ToastNotification
+from PIL import Image, ImageTk
+
+# Supabase client
+from supabase import create_client
+
+# Barcode / camera optional libs
+try:
+    import barcode
+    from barcode.writer import ImageWriter
+except Exception:
+    barcode = None
+
+try:
+    from pyzbar.pyzbar import decode
+    import cv2
+except Exception:
+    decode = None
+    cv2 = None
+
+# ----------------------------------------------------
+# CONFIG SUPABASE (USASTE estos valores)
+# ----------------------------------------------------
+PROJECT_URL = "https://knoknoxuxivpxkqbyxkx.supabase.co"
+ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Imtub2tub3h1eGl2cHhrcWJ5eGt4Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3NjQyOTMyNjYsImV4cCI6MjA3OTg2OTI2Nn0.SnhJm1vuiLm5Dy7QMKEfuCEHDDbxjEE0Pe7v0dbSJfE"
+
+supabase = create_client(PROJECT_URL, ANON_KEY)
+
+# ----------------------------------------------------
+# SETTINGS FILE (we keep settings locally)
+# ----------------------------------------------------
+ARCHIVO_SETTINGS = "settings.json"
+
+def cargar_settings():
+    if os.path.exists(ARCHIVO_SETTINGS):
+        try:
+            with open(ARCHIVO_SETTINGS, "r", encoding="utf-8") as f:
+                return json.load(f)
+        except:
+            pass
+    return {"theme": "flatly", "language": "es"}
+
+def guardar_settings(data):
+    with open(ARCHIVO_SETTINGS, "w", encoding="utf-8") as f:
+        json.dump(data, f, indent=4, ensure_ascii=False)
+
+settings = cargar_settings()
+
+# ----------------------------------------------------
+# TRADUCCIONES
+# ----------------------------------------------------
+TRAD = {
+    "es": {
+        "login_title": "INICIAR SESIÓN",
+        "owner": "Entrar como DUEÑO",
+        "worker": "Entrar como EMPLEADO",
+        "create_account": "Crear cuenta nueva",
+        "panel": "Panel",
+        "ventas": "Ventas",
+        "gastos": "Gastos",
+        "tareas": "Tareas",
+        "inventario": "Inventario",
+        "reportes": "Reportes",
+        "notifs": "Notificaciones",
+        "settings": "Configuración",
+        "guardar_ok": "Configuración aplicada."
+    },
+    "en": {
+        "login_title": "LOGIN",
+        "owner": "Login as OWNER",
+        "worker": "Login as EMPLOYEE",
+        "create_account": "Create account",
+        "panel": "Dashboard",
+        "ventas": "Sales",
+        "gastos": "Expenses",
+        "tareas": "Tasks",
+        "inventario": "Inventory",
+        "reportes": "Reports",
+        "notifs": "Notifications",
+        "settings": "Settings",
+        "guardar_ok": "Settings applied."
+    },
+    "zh": {
+        "login_title": "登录",
+        "owner": "作为老板登录",
+        "worker": "作为员工登录",
+        "create_account": "创建新账户",
+        "panel": "面板",
+        "ventas": "销售",
+        "gastos": "支出",
+        "tareas": "任务",
+        "inventario": "库存",
+        "reportes": "报告",
+        "notifs": "通知",
+        "settings": "设置",
+        "guardar_ok": "设置已应用。"
+    },
+    "jp": {
+        "login_title": "ログイン",
+        "owner": "オーナーとしてログイン",
+        "worker": "従業員としてログイン",
+        "create_account": "新規アカウント作成",
+        "panel": "パネル",
+        "ventas": "販売",
+        "gastos": "経費",
+        "tareas": "タスク",
+        "inventario": "在庫",
+        "reportes": "レポート",
+        "notifs": "通知",
+        "settings": "設定",
+        "guardar_ok": "設定が適用されました。"
+    },
+    "ar": {
+        "login_title": "تسجيل الدخول",
+        "owner": "تسجيل كمالك",
+        "worker": "تسجيل كعامل",
+        "create_account": "إنشاء حساب جديد",
+        "panel": "لوحة التحكم",
+        "ventas": "المبيعات",
+        "gastos": "النفقات",
+        "tareas": "المهام",
+        "inventario": "المخزون",
+        "reportes": "التقارير",
+        "notifs": "الإشعارات",
+        "settings": "الإعدادات",
+        "guardar_ok": "تم تطبيق الإعدادات."
+    }
+}
+
+# ----------------------------------------------------
+# Small folders
+# ----------------------------------------------------
+if not os.path.exists("barcodes"):
+    os.makedirs("barcodes")
+
+# ----------------------------------------------------
+# Global runtime vars
+# ----------------------------------------------------
+usuario_actual = None
+connected = defaultdict(set)  # tracking connected users per company code
+
+
+
+# ----------------------------------------------------
+# LOGOUT — Limpieza total de sesión
+# ----------------------------------------------------
+def cerrar_sesion(controller):
+    global usuario_actual, connected
+
+    # 1. Quitar usuario del registro de conectados
+    try:
+        if usuario_actual:
+            info = obtener_usuario_supabase(usuario_actual)
+            if info:
+                code = info.get("code")
+                if code and usuario_actual in connected.get(code, set()):
+                    connected[code].discard(usuario_actual)
+    except:
+        pass
+# Limpiar Panel Principal (MainMenuFrame)
+    if "MainMenuFrame" in controller.frames:
+      f = controller.frames["MainMenuFrame"]
+    try:
+        f.cards["ventas"].config(text="$0.00")
+        f.cards["gastos"].config(text="$0.00")
+        f.cards["gan"].config(text="$0.00")
+        f.cards["inv"].config(text="$0.00")
+    except:
+        pass
+
+    # 2. BORRAR DATOS TEMPORALES DE TODAS LAS SECCIONES
+    try:
+        # TAREAS (lista interna)
+        if "TareasFrame" in controller.frames:
+            controller.frames["TareasFrame"].tareas.clear()
+
+        # Notificaciones en pantalla
+        if "NotifsFrame" in controller.frames:
+            controller.frames["NotifsFrame"].txt.delete("1.0", "end")
+
+        # Reportes (limpiar texto temporal)
+        if "ReportesFrame" in controller.frames:
+            controller.frames["ReportesFrame"].txt.delete("1.0", "end")
+
+        # Inventario filtros / búsquedas
+        if "InventarioFrame" in controller.frames:
+            f = controller.frames["InventarioFrame"]
+            f.entry_buscar.delete(0, "end")
+            f.entry_buscar_codigo.delete(0, "end")
+            f.lb.delete(0, "end")
+            f.lbl_preview_img.config(image="")
+            f.lbl_preview_bar.config(text="")
+    except Exception as e:
+        print("Error limpiando datos de la sesión:", e)
+
+
+    # 3. Reset total de usuario
+    usuario_actual = None
+
+    # 4. Enviar a pantalla de Login
+    controller.show_frame("LoginFrame")
+
+
+# ----------------------------------------------------
+# UTIL functions
+# ----------------------------------------------------
+def now_iso():
+    t = datetime.now()
+    return t.strftime("%Y-%m-%d"), t.strftime("%H:%M:%S")
+
+def now_timestamp():
+    return datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
+def safe_float_input(prompt, title="Ingresar valor"):
+    try:
+        val = simpledialog.askstring(title, prompt)
+        if val is None: return None
+        return float(val)
+    except:
+        messagebox.showerror("Error", "Valor inválido.")
+        return None
+
+def refresh_listbox(lb, items, formatter=lambda x: str(x)):
+    lb.delete(0, tk.END)
+    for it in items:
+        lb.insert(tk.END, formatter(it))
+
+def gen_team_code(n=8):
+    return ''.join(random.choices(string.ascii_uppercase + string.digits, k=n))
+
+# -----------------------
+# IMAGE / THUMBNAIL
+# -----------------------
+def select_image_file():
+    ruta = filedialog.askopenfilename(
+        title="Seleccionar imagen",
+        filetypes=[("Imagen", "*.png *.jpg *.jpeg *.gif *.bmp"), ("Todos", "*.*")]
+    )
+    return ruta or None
+
+def create_thumbnail(path, size=(120, 120)):
+    try:
+        if not path:
+            return None
+        img = Image.open(path)
+        img.thumbnail(size)
+        return ImageTk.PhotoImage(img)
+    except Exception:
+        return None
+
+# -----------------------
+# BARCODE helpers
+# -----------------------
+def generar_codigo_barras(texto):
+    if barcode is None:
+        print("python-barcode no disponible. Instálalo con pip install python-barcode")
+        return None
+    try:
+        safe_text = "".join(c for c in texto if c.isalnum())
+        filename_base = f"{safe_text}_{random.randint(1000,9999)}"
+        filepath = os.path.join("barcodes", filename_base)
+        codigo = barcode.get('code128', texto, writer=ImageWriter())
+        saved = codigo.save(filepath)
+        return saved
+    except Exception as e:
+        print("Error generando código de barras:", e)
+        return None
+
+def leer_codigo_barras_desde_imagen(ruta):
+    if decode is None:
+        return None
+    try:
+        img = cv2.imread(ruta)
+        datos = decode(img)
+        if datos:
+            return datos[0].data.decode("utf-8")
+    except Exception as e:
+        print("Error leyendo código:", e)
+    return None
+
+def escanear_codigo_barras_camara():
+    if decode is None or cv2 is None:
+        messagebox.showerror("Cámara", "Funcionalidad de cámara no disponible (falta pyzbar/opencv).")
+        return None
+    try:
+        cap = cv2.VideoCapture(0)
+        if not cap.isOpened():
+            messagebox.showerror("Cámara", "No se pudo abrir la cámara.")
+            return None
+    except Exception as e:
+        messagebox.showerror("Cámara", f"Error: {e}")
+        return None
+
+    code = None
+    cv2.namedWindow("Escaneo Código (Presiona ESC para salir)", cv2.WINDOW_NORMAL)
+    while True:
+        ret, frame = cap.read()
+        if not ret:
+            break
+
+        datos = decode(frame)
+        for obj in datos:
+            code = obj.data.decode("utf-8")
+            cap.release()
+            cv2.destroyAllWindows()
+            return code
+
+        cv2.imshow("Escaneo Código (Presiona ESC para salir)", frame)
+        if cv2.waitKey(1) & 0xFF == 27:
+            break
+
+    cap.release()
+    cv2.destroyAllWindows()
+    return None
+
+# ----------------------------------------------------
+# SUPABASE CRUD wrappers
+# ----------------------------------------------------
+# USERS
+def crear_usuario_supabase(usuario, password, role, code):
+    data = {
+        "usuario": usuario,
+        "password": password,
+        "role": role,
+        "code": code
+    }
+    supabase.table("usuarios").insert(data).execute()
+
+def obtener_usuario_supabase(usuario):
+    if not usuario:
+        return None
+    res = supabase.table("usuarios").select("*").eq("usuario", usuario).execute()
+    if res and getattr(res, "data", None):
+        return res.data[0]
+    return None
+
+# INVENTORY
+def obtener_inventario_supabase(code):
+    res = supabase.table("inventario").select("*").eq("empresa_code", code).execute()
+    return res.data or []
+
+def agregar_inventario_supabase(item):
+    # ensure default values and return inserted row if needed
+    res = supabase.table("inventario").insert(item).execute()
+    return res.data
+
+def actualizar_inventario_supabase(id_prod, campos):
+    supabase.table("inventario").update(campos).eq("id", id_prod).execute()
+
+def eliminar_inventario_supabase(id_prod):
+    supabase.table("inventario").delete().eq("id", id_prod).execute()
+
+# VENTAS
+def registrar_venta_supabase(venta):
+    # venta expected to have keys: producto,cantidad,monto,precio_unit,fecha,hora,empresa_code,user
+    res = supabase.table("ventas").insert(venta).execute()
+    return res.data
+
+def obtener_ventas_supabase(code):
+    res = supabase.table("ventas").select("*").eq("empresa_code", code).order("id", desc=False).execute()
+    return res.data or []
+
+# GASTOS
+def agregar_gasto_supabase(gasto):
+    res = supabase.table("gastos").insert(gasto).execute()
+    return res.data
+
+def obtener_gastos_supabase(code):
+    res = supabase.table("gastos").select("*").eq("empresa_code", code).order("id", desc=False).execute()
+    return res.data or []
+
+#  COMPRAS 
+def registrar_compra_supabase(compra):
+    return supabase.table("compras").insert(compra).execute().data
+
+def obtener_compras_supabase(code):
+    res = supabase.table("compras").select("*").eq("empresa_code", code).order("id").execute()
+    return res.data or []
+
+# NOTIFICATIONS
+def agregar_notificacion_supabase(notif):
+    supabase.table("notificaciones").insert(notif).execute()
+
+def obtener_notificaciones_supabase(code):
+    res = supabase.table("notificaciones").select("*").eq("empresa_code", code).order("id", desc=False).execute()
+    return res.data or []
+
+# ----------------------------------------------------
+# Aggregation helper (works on lists of dicts from Supabase)
+# ----------------------------------------------------
+def aggregate_by_period_supabase(records, period="day"):
+    agg = defaultdict(float)
+    for r in records:
+        try:
+            d = datetime.strptime(r.get("fecha", ""), "%Y-%m-%d").date()
+        except:
+            # try to parse timestamp form
+            try:
+                d = datetime.strptime(r.get("fecha", "")[:10], "%Y-%m-%d").date()
+            except:
+                continue
+        if period == "day":
+            k = d.isoformat()
+        elif period == "week":
+            k = f"{d.isocalendar()[0]}-W{d.isocalendar()[1]:02d}"
+        elif period == "month":
+            k = f"{d.year}-{d.month:02d}"
+        elif period == "year":
+            k = f"{d.year}"
+        else:
+            k = d.isoformat()
+        agg[k] += float(r.get("monto", 0))
+    def sort_key(k):
+        try:
+            if "-W" in k:
+                y, wk = k.split("-W")
+                return (int(y), int(wk))
+            parts = k.split("-")
+            parts = [int(p) for p in parts]
+            return tuple(parts)
+        except:
+            return (k,)
+    ordered = OrderedDict(sorted(agg.items(), key=lambda it: sort_key(it[0])))
+    return ordered
+
+# ----------------------------------------------------
+# Plot helpers
+# ----------------------------------------------------
+def plot_series(title, series_dict, ylabel="Monto"):
+    if not series_dict:
+        messagebox.showinfo(title, "No hay datos para mostrar.")
+        return
+    fig, ax = plt.subplots(figsize=(8,4))
+    keys = list(series_dict.keys())
+    vals = [series_dict[k] for k in keys]
+    ax.plot(keys, vals, marker="o")
+    ax.set_title(title)
+    ax.set_ylabel(ylabel)
+    ax.set_xticks(range(len(keys)))
+    ax.set_xticklabels(keys, rotation=45, ha="right")
+    fig.tight_layout()
+    win = tk.Toplevel()
+    win.title(title)
+    canvas = FigureCanvasTkAgg(fig, master=win)
+    canvas.draw()
+    canvas.get_tk_widget().pack(fill="both", expand=True)
+
+def plot_bar_compare(title, dict1, dict2, label1="A", label2="B", ylabel="Monto"):
+    keys = sorted(set(dict1.keys()) | set(dict2.keys()))
+    v1 = [dict1.get(k, 0) for k in keys]
+    v2 = [dict2.get(k, 0) for k in keys]
+    x = range(len(keys))
+    fig, ax = plt.subplots(figsize=(9,4))
+    width = 0.35
+    ax.bar([i - width/2 for i in x], v1, width, label=label1)
+    ax.bar([i + width/2 for i in x], v2, width, label=label2)
+    ax.set_xticks(x)
+    ax.set_xticklabels(keys, rotation=45, ha="right")
+    ax.set_ylabel(ylabel)
+    ax.set_title(title)
+    ax.legend()
+    fig.tight_layout()
+    win = tk.Toplevel()
+    win.title(title)
+    canvas = FigureCanvasTkAgg(fig, master=win)
+    canvas.draw()
+    canvas.get_tk_widget().pack(fill="both", expand=True)
+
+# ----------------------------------------------------
+# APP & FRAMES
+# ----------------------------------------------------
+class ProductivaApp(ttk.Window):
+    def __init__(self):
+        themename = settings.get("theme", "flatly")
+        super().__init__(themename=themename)    
+        self.title("Productiva — Dashboard Corporativo")
+        self.geometry("1150x700")
+        self.minsize(980, 580)
+
+        # Style
+        self.tema = ttk.Style()
+        try:
+            self.style.configure(".", font=("Segoe UI", 10))
+            self.style.configure("TLabel", font=("Segoe UI", 11))
+        except:
+            pass
+
+        # Layout
+        self.grid_rowconfigure(1, weight=1)
+        self.grid_columnconfigure(1, weight=1)
+
+        # Topbar
+        topbar = ttk.Frame(self, bootstyle="light")
+        topbar.grid(row=0, column=0, columnspan=2, sticky="nsew")
+        topbar.grid_columnconfigure(0, weight=1)
+        topbar.grid_columnconfigure(1, weight=0)
+        topbar.grid_columnconfigure(2, weight=0)
+
+        ttk.Label(topbar, text="Productiva", font=("Segoe UI Semibold", 16)).grid(row=0, column=0, padx=14, pady=10, sticky="w")
+
+        self.lbl_user = ttk.Label(topbar, text="No conectado", font=("Segoe UI", 10, "italic"))
+        self.lbl_user.grid(row=0, column=1, padx=14, pady=10, sticky="e")
+
+        self.btn_settings = ttk.Button(topbar, text="⚙️", bootstyle="secondary-outline", command=self.abrir_settings)
+        self.btn_settings.grid(row=0, column=2, padx=10)
+
+        # Sidebar
+        sidebar = ttk.Frame(self, width=220, bootstyle="secondary")
+        sidebar.grid(row=1, column=0, sticky="nsew")
+        sidebar.grid_propagate(False)
+
+        self.btns = {}
+        btn_conf = [
+            ("Panel", "🏠", "MainMenuFrame"),
+            ("Ventas", "🧾", "VentasFrame"),
+            ("Gastos", "💸", "GastosFrame"),
+            ("Compras", "🛒", "ComprasFrame"),
+            ("Tareas", "📋", "TareasFrame"),
+            ("Inventario", "📦", "InventarioFrame"),
+            ("Reportes", "📊", "ReportesFrame"),
+            ("Notificaciones", "🔔", "NotifsFrame"),
+            ("Crear cuenta", "➕", "CrearCuentaFrame"),
+            ("Inicio de sesion ", "🔒", "LoginFrame"),
+            
+
+        ]
+
+        for i, (txt, ico, frame_name) in enumerate(btn_conf):
+            b = ttk.Button(sidebar, text=f"{ico}  {txt}", bootstyle="outline-Secondary", command=lambda f=frame_name: self.show_frame(f))
+            b.pack(fill="x", padx=12, pady=(12 if i == 0 else 6))
+            self.btns[frame_name] = b
+
+        # Container
+        container = ttk.Frame(self, padding=12)
+        container.grid(row=1, column=1, sticky="nsew")
+
+        # Instantiate frames
+        self.frames = {}
+        for F in (LoginFrame, MainMenuFrame, VentasFrame, GastosFrame, TareasFrame, InventarioFrame, ReportesFrame, CrearCuentaFrame, NotifsFrame ,ComprasFrame ):
+            frame = F(parent=container, controller=self)
+            self.frames[F.__name__] = frame
+            frame.grid(row=0, column=0, sticky="nsew")
+
+        self.apply_language()
+        self.show_frame("LoginFrame")
+
+    def  show_frame(self, name):
+
+        frame = self.frames.get(name)
+        if not frame:
+            return
+        frame.tkraise()
+        if hasattr(frame, "on_show"):
+            try:
+                frame.on_show()
+            except Exception as e:
+                print("Error en on_show:", e)
+        # update topbar user info
+        global usuario_actual
+        if usuario_actual:
+            try:
+                uinfo = obtener_usuario_supabase(usuario_actual) or {}
+                code = uinfo.get("code", "")
+                role = uinfo.get("role", "")
+                self.lbl_user.config(text=f"{usuario_actual} • {role} • {code}")
+            except Exception:
+                self.lbl_user.config(text=f"{usuario_actual} • (info no disponible)")
+        else:
+            self.lbl_user.config(text="No conectado")
+
+    def abrir_settings(self):
+        win = tk.Toplevel(self)
+        lang = settings.get("language", "es")
+        win.title(TRAD.get(lang, TRAD['es']).get("settings", "Settings"))
+        win.geometry("360x340")
+
+        ttk.Label(win, text="Tema:", font=("Segoe UI", 12)).pack(pady=6)
+        tema = tk.StringVar(value=settings.get("theme", "flatly"))
+        ttk.Radiobutton(win, text="Claro (flatly)", variable=tema, value="flatly").pack(anchor="w", padx=20)
+        ttk.Radiobutton(win, text="Oscuro (darkly)", variable=tema, value="darkly").pack(anchor="w", padx=20)
+
+        ttk.Label(win, text="Idioma:", font=("Segoe UI", 12)).pack(pady=6)
+        idioma = tk.StringVar(value=settings.get("language", "es"))
+        idiomas_list = [("Español", "es"), ("English", "en"), ("中文", "zh"), ("日本語", "jp"), ("العربية", "ar")]
+        for label, code in idiomas_list:
+            ttk.Radiobutton(win, text=label, variable=idioma, value=code).pack(anchor="w", padx=20)
+
+        def guardar_config():
+            settings["theme"] = tema.get()
+            settings["language"] = idioma.get()
+            guardar_settings(settings)
+            try:
+                self.style.theme_use(settings["theme"])
+            except:
+                pass
+            self.apply_language()
+            messagebox.showinfo("OK", TRAD[settings["language"]]["guardar_ok"])
+            win.destroy()
+
+        ttk.Button(win, text="Guardar", bootstyle="success", command=guardar_config).pack(pady=20)
+        ttk.Button(win, text="Cerrar sesión", bootstyle="danger-outline", command=lambda: cerrar_sesion(self)).pack(pady=6)
+
+    def apply_language(self):
+        lang = settings.get("language", "es")
+        t = TRAD.get(lang, TRAD["es"])
+        try:
+            mapping = {
+                "MainMenuFrame": t["panel"],
+                "VentasFrame": t["ventas"],
+                "GastosFrame": t["gastos"],
+                "ComprasFrame": t["Compras"],
+                "TareasFrame": t["tareas"],
+                "InventarioFrame": t["inventario"],
+                "ReportesFrame": t["reportes"],
+                "NotifsFrame": t["notifs"],
+                "CrearCuentaFrame": t["create_account"],
+                "LoginFrame": t["login_title"]
+            }
+            for key, btn in self.btns.items():
+                parts = btn.cget("text").split("  ", 1)
+                ico = parts[0] if len(parts) > 1 else ""
+                label = mapping.get(key, key)
+                if ico:
+                    btn.config(text=f"{ico}  {label}")
+                else:
+                    btn.config(text=label)
+        except:
+            pass
+        for f in self.frames.values():
+            if hasattr(f, "on_language_change"):
+                f.on_language_change(lang)
+def aplicar_icono(app):
+    try:
+        ruta_icono = r"D:\Mis Documentos\Pictures\icono.png.png"
+        img = Image.open(ruta_icono)
+        icono = ImageTk.PhotoImage(img)
+        app.iconphoto(False, icono)
+        app._icono = icono  # mantener referencia
+    except Exception as e:
+        print("Error al aplicar icono:", e)
+
+# -------------------------
+# LOGIN / CREAR CUENTA FRAMES
+# -------------------------
+class LoginFrame(ttk.Frame):
+    def __init__(self, parent, controller):
+        super().__init__(parent, padding=20)
+        self.controller = controller
+        card = ttk.Frame(self, padding=20, bootstyle="white")
+        card.place(relx=0.5, rely=0.5, anchor="center")
+        ttk.Label(card, text="INICIAR SESIÓN", font=("Segoe UI Semibold", 18)).pack(pady=8)
+        ttk.Button(card, text="Entrar como ADMIN", bootstyle="success", width=28, command=self.login_admin_window).pack(pady=6)
+        ttk.Button(card, text="Entrar como EMPLEADO", bootstyle="info", width=28, command=self.login_empleado_window).pack(pady=6)
+        ttk.Separator(card).pack(fill="x", pady=8)
+        ttk.Button(card, text="Crear cuenta nueva", bootstyle="secondary", width=28, command=lambda: controller.show_frame("CrearCuentaFrame")).pack(pady=6)
+
+    def login_admin_window(self):
+        win = tk.Toplevel()
+        win.title("Login ADMIN")
+        win.geometry("360x260")
+        ttk.Label(win, text="Usuario:").pack(pady=6)
+        user = ttk.Entry(win)
+        user.pack(fill="x", padx=12)
+        ttk.Label(win, text="Contraseña:").pack(pady=6)
+        password = ttk.Entry(win, show="*")
+        password.pack(fill="x", padx=12)
+
+        def do_login():
+            global usuario_actual
+            u = user.get().strip()
+            p = password.get().strip()
+            info = obtener_usuario_supabase(u)
+            if not info:
+                messagebox.showerror("Error", "Usuario no existe.")
+                return
+            if info["role"] != "admin":
+                messagebox.showerror("Error", "Esa cuenta NO es de dueño.")
+                return
+            if info["password"] != p:
+                messagebox.showerror("Error", "Contraseña incorrecta.")
+                return
+            usuario_actual = u
+            code = info.get("code")
+            if code:
+                connected[code].add(u)
+            win.destroy()
+            self.controller.show_frame("MainMenuFrame")
+
+        ttk.Button(win, text="Entrar", bootstyle="success", command=do_login).pack(pady=12)
+
+    def login_empleado_window(self):
+        win = tk.Toplevel()
+        win.title("Login Empleado")
+        win.geometry("380x320")
+        ttk.Label(win, text="Usuario:").pack(pady=6)
+        user = ttk.Entry(win)
+        user.pack(fill="x", padx=12)
+        ttk.Label(win, text="Contraseña:").pack(pady=6)
+        password = ttk.Entry(win, show="*")
+        password.pack(fill="x", padx=12)
+        ttk.Label(win, text="Código empresarial:").pack(pady=6)
+        code_entry = ttk.Entry(win)
+        code_entry.pack(fill="x", padx=12)
+
+        def do_login_employee():
+            global usuario_actual
+            u = user.get().strip()
+            p = password.get().strip()
+            code = code_entry.get().strip().upper()
+            info = obtener_usuario_supabase(u)
+            if not info:
+                messagebox.showerror("Error", "Usuario no existe.")
+                return
+            if info["role"] != "worker":
+                messagebox.showerror("Error", "Esa cuenta NO es de empleado.")
+                return
+            if info["password"] != p:
+                messagebox.showerror("Error", "Contraseña incorrecta.")
+                return
+            if info.get("code", "").upper() != code:
+                messagebox.showerror("Error", "Código empresarial incorrecto.")
+                return
+            usuario_actual = u
+            connected[code].add(u)
+            messagebox.showinfo("Bienvenido", f"Empleado {u} conectado.")
+            win.destroy()
+            self.controller.show_frame("MainMenuFrame")
+
+        ttk.Button(win, text="Entrar", bootstyle="info", command=do_login_employee).pack(pady=12)
+    
+
+class CrearCuentaFrame(ttk.Frame):
+    def __init__(self, parent, controller):
+        super().__init__(parent, padding=18)
+        self.controller = controller
+        ttk.Label(self, text="CREAR CUENTA", font=("Segoe UI Semibold", 16)).pack(pady=6)
+        form = ttk.Frame(self)
+        form.pack(pady=6, fill="x")
+        ttk.Label(form, text="Usuario:").grid(row=0, column=0, sticky="w")
+        self.entry_user = ttk.Entry(form)
+        self.entry_user.grid(row=0, column=1, sticky="ew", padx=8, pady=6)
+        form.grid_columnconfigure(1, weight=1)
+        ttk.Label(form, text="Contraseña:").grid(row=1, column=0, sticky="w")
+        self.entry_pass = ttk.Entry(form, show="*")
+        self.entry_pass.grid(row=1, column=1, sticky="ew", padx=8, pady=6)
+        ttk.Label(form, text="Tipo de cuenta:").grid(row=2, column=0, sticky="nw", pady=6)
+        self.rol = tk.StringVar(value="worker")
+        rbframe = ttk.Frame(form)
+        rbframe.grid(row=2, column=1, sticky="w")
+        ttk.Radiobutton(rbframe, text="Empleado", variable=self.rol, value="worker").pack(side="left", padx=6)
+        ttk.Radiobutton(rbframe, text="Admin", variable=self.rol, value="admin").pack(side="left", padx=6)
+
+
+        ttk.Label(form, text="Código empresarial (empleados):").grid(row=3, column=0, sticky="w", pady=6)
+        self.entry_code = ttk.Entry(form)
+        self.entry_code.grid(row=3, column=1, sticky="ew", padx=8, pady=6)
+        btns = ttk.Frame(self)
+        btns.pack(pady=10)
+        ttk.Button(btns, text="Crear Cuenta", bootstyle="success", command=self.crear).pack(side="left", padx=6)
+        ttk.Button(btns, text="Volver", bootstyle="secondary", command=lambda: controller.show_frame("LoginFrame")).pack(side="left", padx=6)
+
+    def crear(self):
+        user = self.entry_user.get().strip()
+        password = self.entry_pass.get().strip()
+        role = self.rol.get()
+        code = self.entry_code.get().strip()
+        if not user or not password:
+            messagebox.showerror("Error", "Usuario y contraseña obligatorios.")
+            return
+        # verificar usuario en supabase
+        if obtener_usuario_supabase(user):
+            messagebox.showerror("Error", "Ese usuario ya existe.")
+            return
+        if role == "worker":
+            if not code:
+                messagebox.showerror("Error", "El código empresarial es obligatorio para empleados.")
+                return
+            result = supabase.table("usuarios").select("*").eq("role", "admin").eq("code", code.upper()).execute()
+            if not result or not getattr(result, "data", None):
+                messagebox.showerror("Error", "Código empresarial incorrecto. Debe coincidir con el del dueño.")
+                return
+            code = code.upper()
+        else:
+            if not code:
+                code = gen_team_code()
+                messagebox.showinfo("Código generado", f"Tu código empresarial es:\n\n{code}\n\nGuárdalo.")
+        crear_usuario_supabase(user, password, role, code)
+        messagebox.showinfo("Éxito", "Cuenta creada correctamente.")
+        self.controller.show_frame("LoginFrame")
+
+# -------------------------
+# MAIN MENU, VENTAS, GASTOS, TAREAS, INVENTARIO, REPORTES, NOTIFS
+# (these are the classes we integrated earlier; using Supabase wrappers)
+# For brevity the implementations are the same as in the edited parts previously provided.
+# (Due to message length limits I won't repeat commentary; the full class code is below:)
+#
+# - MainMenuFrame
+# - VentasFrame
+# - GastosFrame
+# - TareasFrame
+# - InventarioFrame
+# - ReportesFrame
+# - NotifsFrame
+#
+# (Paste the class bodies exactly as provided in the previous messages — they are included here.)
+
+# For correctness I'll include them verbatim:
+
+# ---------- MENU PRINCIPAL (PANEL) ----------
+class MainMenuFrame(ttk.Frame):
+    def __init__(self, parent, controller):
+        super().__init__(parent, padding=14)
+        self.controller = controller
+        ttk.Label(self, text="Panel Principal", font=("Segoe UI Semibold", 16)).pack(anchor="w")
+        # Tarjetas resumen (cards)
+        self.card_frame = ttk.Frame(self)
+        self.card_frame.pack(fill="x", pady=10)
+        self.card_frame.columnconfigure((0,1,2,3), weight=1)
+        self.cards = {}
+        for i, (title, key) in enumerate([("Ventas totales","ventas"), ("Gastos totales","gastos"), ("Ganancia","gan"), ("Valor inventario","inv")]):
+            c = ttk.Frame(self.card_frame, padding=12, bootstyle="white")
+            c.grid(row=0, column=i, padx=6, sticky="nsew")
+            ttk.Label(c, text=title, font=("Segoe UI", 10, "bold")).pack(anchor="w")
+            lbl = ttk.Label(c, text="$0.00", font=("Segoe UI", 14))
+            lbl.pack(anchor="w", pady=6)
+            self.cards[key] = lbl
+
+        btnframe = ttk.Frame(self)
+        btnframe.pack(fill="x", pady=8)
+        ttk.Button(btnframe, text="Ventas", bootstyle="primary", command=lambda: controller.show_frame("VentasFrame")).pack(side="left", padx=6)
+        ttk.Button(btnframe,text="Compras",bootstyle="warning",command=lambda: controller.show_frame("ComprasFrame")).pack(side="left", padx=6)
+        ttk.Button(btnframe, text="Inventario", bootstyle="secondary", command=lambda: controller.show_frame("InventarioFrame")).pack(side="left", padx=6)
+        ttk.Button(btnframe, text="Reportes", bootstyle="dark", command=lambda: controller.show_frame("ReportesFrame")).pack(side="left", padx=6)
+        ttk.Button(btnframe, text="Notificaciones", bootstyle="info", command=lambda: controller.show_frame("NotifsFrame")).pack(side="left", padx=6)
+
+    def on_show(self):
+        user_info = obtener_usuario_supabase(usuario_actual)
+        if not user_info:
+            return
+        code = user_info["code"]
+
+        ventas_db = obtener_ventas_supabase(code)
+        gastos_db = obtener_gastos_supabase(code)
+        invent_db = obtener_inventario_supabase(code)
+
+        total_v = sum([v["monto"] for v in ventas_db])
+        total_g = sum([g["monto"] for g in gastos_db])
+        valor_inv = sum([p["cantidad"] * p["precio"] for p in invent_db])
+
+        gan = total_v - total_g
+
+        self.cards["ventas"].config(text=f"${total_v:.2f}")
+        self.cards["gastos"].config(text=f"${total_g:.2f}")
+        self.cards["gan"].config(text=f"${gan:.2f}")
+        self.cards["inv"].config(text=f"${valor_inv:.2f}")
+
+# ---------- VENTAS ----------
+class VentasFrame(ttk.Frame):
+    def __init__(self, parent, controller):
+        super().__init__(parent, padding=10)
+        self.controller = controller
+        header = ttk.Frame(self)
+        header.pack(fill="x")
+        ttk.Label(header, text="Registrar Ventas", font=("Segoe UI Semibold", 14)).pack(side="left")
+        ttk.Button(header, text="Agregar venta", bootstyle="success", command=self.add_venta).pack(side="right", padx=6)
+        ttk.Button(header, text="Volver", bootstyle="secondary", command=lambda: controller.show_frame("MainMenuFrame")).pack(side="right")
+        search = ttk.Frame(self)
+        search.pack(fill="x", pady=8)
+        ttk.Label(search, text="Escanear/Ingresar código:").pack(side="left", padx=6)
+        self.entry_codigo_venta = ttk.Entry(search, width=28)
+        self.entry_codigo_venta.pack(side="left", padx=6)
+        self.entry_codigo_venta.bind("<Return>", self.agregar_por_codigo_event)
+        ttk.Button(search, text="Escanear cámara", bootstyle="info", command=self.escanear_con_camara_venta).pack(side="left", padx=6)
+        body = ttk.Frame(self)
+        body.pack(fill="both", expand=True)
+        body.columnconfigure(0, weight=1)
+        body.columnconfigure(1, weight=0)
+        self.lb = tk.Listbox(body, height=18)
+        self.lb.grid(row=0, column=0, sticky="nsew", padx=(0,8))
+        right = ttk.Frame(body, width=300)
+        right.grid(row=0, column=1, sticky="n")
+        ttk.Label(right, text="Preview", font=("Segoe UI", 10, "bold")).pack(anchor="w")
+        self.label_preview_venta = ttk.Label(right)
+        self.label_preview_venta.pack(pady=8)
+        ttk.Button(right, text="Eliminar seleccionada", bootstyle="danger", command=self.delete_selected).pack(pady=6)
+
+    def on_show(self):
+        user_info = obtener_usuario_supabase(usuario_actual)
+        code = user_info["code"]
+        ventas_db = obtener_ventas_supabase(code)
+        refresh_listbox(self.lb, ventas_db, lambda v: f"{v.get('producto')} x{v.get('cantidad')} | ${v['monto']:.2f} | {v['fecha']} {v['hora']} | {v['user']}")
+
+    def add_venta(self):
+        user_info = obtener_usuario_supabase(usuario_actual)
+        code = user_info["code"]
+        invent_db = obtener_inventario_supabase(code)
+        if not invent_db:
+            messagebox.showinfo("Inventario vacío", "No hay productos en inventario.")
+            return
+        win = tk.Toplevel()
+        win.title("Nueva venta")
+        win.geometry("520x540")
+        ttk.Label(win, text="Buscar producto:").pack(pady=4)
+        entry_buscar = ttk.Entry(win)
+        entry_buscar.pack(fill="x", padx=12)
+        lbp = tk.Listbox(win, height=8)
+        lbp.pack(fill="both", padx=12, pady=6)
+        lista_original = invent_db.copy()
+        def cargar_lista(lista):
+            lbp.delete(0, tk.END)
+            for p in lista:
+                lbp.insert(tk.END, f"{p['nombre']} | Cant: {p['cantidad']} | Precio: ${p['precio']:.2f}")
+        cargar_lista(lista_original)
+        def filtrar(event):
+            texto = entry_buscar.get().lower().strip()
+            filtrada = [p for p in lista_original if texto in p["nombre"].lower()]
+            cargar_lista(filtrada)
+        entry_buscar.bind("<KeyRelease>", filtrar)
+        frame_info = ttk.Frame(win)
+        frame_info.pack(fill="x", pady=6, padx=12)
+        var_precio = tk.StringVar(value="0.00")
+        var_total = tk.StringVar(value="0.00")
+        ttk.Label(frame_info, text="Precio: $").grid(row=0, column=0, sticky="w")
+        ttk.Label(frame_info, textvariable=var_precio).grid(row=0, column=1, sticky="w")
+        ttk.Label(frame_info, text="Cantidad a vender:").grid(row=1, column=0, sticky="w", pady=6)
+        entry_cant = ttk.Entry(frame_info)
+        entry_cant.grid(row=1, column=1, sticky="w")
+        ttk.Label(frame_info, text="Total: $").grid(row=2, column=0, sticky="w")
+        ttk.Label(frame_info, textvariable=var_total).grid(row=2, column=1, sticky="w")
+        label_preview = ttk.Label(win)
+        label_preview.pack(pady=6)
+        def on_select_prod(event=None):
+            sel = lbp.curselection()
+            if not sel: return
+            texto = entry_buscar.get().lower().strip()
+            lista = [p for p in lista_original if texto in p["nombre"].lower()] if texto else lista_original
+            p = lista[sel[0]]
+            var_precio.set(f"{p['precio']:.2f}")
+            entry_cant.delete(0, tk.END)
+            var_total.set("0.00")
+            ruta_bar = p.get("barcode")
+            if ruta_bar:
+                thumb = create_thumbnail(ruta_bar, size=(320,100))
+                if thumb:
+                    label_preview.config(image=thumb)
+                    label_preview.image = thumb
+                else:
+                    label_preview.config(image="")
+                    label_preview.image = None
+            else:
+                label_preview.config(image="")
+                label_preview.image = None
+        lbp.bind("<<ListboxSelect>>", on_select_prod)
+        def calcular_total():
+            sel = lbp.curselection()
+            if not sel:
+                messagebox.showerror("Error", "Selecciona un producto primero.")
+                return
+            try:
+                cant = int(entry_cant.get())
+            except:
+                messagebox.showerror("Error", "Cantidad inválida.")
+                return
+            texto = entry_buscar.get().lower().strip()
+            lista = [p for p in lista_original if texto in p["nombre"].lower()] if texto else lista_original
+            p = lista[sel[0]]
+            if cant <= 0:
+                messagebox.showerror("Error", "La cantidad debe ser mayor a 0.")
+                return
+            if cant > p["cantidad"]:
+                messagebox.showerror("Error", "Cantidad mayor a la disponible.")
+                return
+            total = cant * float(p["precio"])
+            var_total.set(f"{total:.2f}")
+        def confirmar_venta():
+            sel = lbp.curselection()
+            if not sel:
+                messagebox.showerror("Error", "Selecciona un producto primero.")
+                return
+            try:
+                cant = int(entry_cant.get())
+            except:
+                messagebox.showerror("Error", "Cantidad inválida.")
+                return
+            texto = entry_buscar.get().lower().strip()
+            lista = [p for p in lista_original if texto in p["nombre"].lower()] if texto else lista_original
+            p = lista[sel[0]]
+            if cant <= 0 or cant > p["cantidad"]:
+                messagebox.showerror("Error", "Cantidad inválida o insuficiente.")
+                return
+            precio_unit = float(p["precio"])
+            total = precio_unit * cant
+            fecha, hora = now_iso()
+            venta = {
+                "producto": p["nombre"],
+                "cantidad": cant,
+                "monto": total,
+                "precio_unit": precio_unit,
+                "fecha": fecha,
+                "hora": hora,
+                "empresa_code": code,
+                "user": usuario_actual
+            }
+            registrar_venta_supabase(venta)
+            nuevo_stock = p["cantidad"] - cant
+            actualizar_inventario_supabase(p["id"], {"cantidad": nuevo_stock})
+            messagebox.showinfo("Venta registrada", f"Venta: {p['nombre']} x{cant} = ${total:.2f}")
+            win.destroy()
+            self.on_show()
+        ttk.Button(win, text="Calcular total", bootstyle="primary", command=calcular_total).pack(fill="x", padx=12, pady=6)
+        ttk.Button(win, text="Confirmar venta", bootstyle="success", command=confirmar_venta).pack(fill="x", padx=12, pady=6)
+    def agregar_por_codigo_event(self, event=None):
+        self.agregar_por_codigo()
+    def escanear_con_camara_venta(self):
+        code = escanear_codigo_barras_camara()
+        if not code:
+            return
+        self.entry_codigo_venta.delete(0, tk.END)
+        self.entry_codigo_venta.insert(0, code)
+        self.agregar_por_codigo()
+    def agregar_por_codigo(self):
+        codigo = self.entry_codigo_venta.get().strip()
+        if not codigo:
+            messagebox.showinfo("Aviso", "Ingrese o escanee un código.")
+            return
+        user_info = obtener_usuario_supabase(usuario_actual)
+        code_emp = user_info["code"]
+        invent_db = obtener_inventario_supabase(code_emp)
+        encontrado = None
+        for p in invent_db:
+            if str(p.get("barcode_text")) == codigo:
+                encontrado = p
+                break
+            if p.get("barcode") and codigo in str(p.get("barcode")):
+                encontrado = p
+                break
+        if not encontrado:
+            messagebox.showerror("No encontrado", "Código de barras no registrado en el inventario.")
+            return
+        try:
+            cant = int(simpledialog.askstring("Cantidad", f"Cantidad de '{encontrado['nombre']}' a vender:"))
+        except:
+            messagebox.showerror("Error", "Cantidad inválida.")
+            return
+        if cant <= 0 or cant > encontrado["cantidad"]:
+            messagebox.showerror("Error", "Cantidad inválida o insuficiente.")
+            return
+        precio_unit = float(encontrado["precio"])
+        total = cant * precio_unit
+        fecha, hora = now_iso()
+        venta = {
+            "producto": encontrado["nombre"],
+            "cantidad": cant,
+            "monto": total,
+            "precio_unit": precio_unit,
+            "fecha": fecha,
+            "hora": hora,
+            "empresa_code": code_emp,
+            "user": usuario_actual
+        }
+        registrar_venta_supabase(venta)
+        nuevo_stock = encontrado["cantidad"] - cant
+        actualizar_inventario_supabase(encontrado["id"], {"cantidad": nuevo_stock})
+        messagebox.showinfo("Venta registrada", f"Venta: {encontrado['nombre']} x{cant} = ${total:.2f}")
+        self.entry_codigo_venta.delete(0, tk.END)
+        self.on_show()
+    def delete_selected(self):
+        sel = self.lb.curselection()
+        if not sel:
+            return
+        user_info = obtener_usuario_supabase(usuario_actual)
+        code_emp = user_info["code"]
+        ventas_db = obtener_ventas_supabase(code_emp)
+        venta = ventas_db[sel[0]]
+        if not messagebox.askyesno("Revertir stock", "¿Deseas devolver el stock al eliminar la venta?"):
+            return
+        invent_db = obtener_inventario_supabase(code_emp)
+        producto_vendido = venta["producto"]
+        cantidad_vendida = venta["cantidad"]
+        for prod in invent_db:
+            if prod["nombre"] == producto_vendido:
+                nuevo_stock = prod["cantidad"] + cantidad_vendida
+                actualizar_inventario_supabase(prod["id"], {"cantidad": nuevo_stock})
+                break
+        supabase.table("ventas").delete().eq("id", venta["id"]).execute()
+        self.on_show()
+
+class GastosFrame(VentasFrame):
+    def __init__(self, parent, controller):
+        super().__init__(parent, controller)
+        hdr = self.winfo_children()[0]
+        hdr.children.clear()
+        ttk.Label(hdr, text="Registrar Gastos", font=("Segoe UI Semibold", 14)).pack(side="left")
+        ttk.Button(hdr, text="Agregar gasto", bootstyle="warning", command=self.add_gasto).pack(side="right", padx=6)
+    def on_show(self):
+        user_info = obtener_usuario_supabase(usuario_actual)
+        code = user_info["code"]
+        gastos_db = obtener_gastos_supabase(code)
+        refresh_listbox(self.lb, gastos_db, lambda v: f"${v['monto']:.2f} | {v['fecha']} {v['hora']}")
+    def add_gasto(self):
+        monto = safe_float_input("Valor del gasto:")
+        if monto is None:
+            return
+        user_info = obtener_usuario_supabase(usuario_actual)
+        code = user_info["code"]
+        fecha, hora = now_iso()
+        gasto = {"monto": monto, "fecha": fecha, "hora": hora, "empresa_code": code}
+        agregar_gasto_supabase(gasto)
+        self.on_show()
+
+from ttkbootstrap.toast import ToastNotification
+class TareasFrame(ttk.Frame):
+    def __init__(self, parent, controller):
+        super().__init__(parent, padding=10)
+        self.controller = controller
+        ttk.Label(self, text="Lista de Tareas", font=("Segoe UI Semibold", 16)).pack(pady=6)
+        btn_frame = ttk.Frame(self)
+        btn_frame.pack(fill="x", pady=8)
+        ttk.Button(btn_frame, text="➕ Agregar", bootstyle="success", command=self.add_tarea).pack(side="left", padx=6)
+        ttk.Button(btn_frame, text="✔ Completar", bootstyle="info", command=self.complete_tarea).pack(side="left", padx=6)
+        ttk.Button(btn_frame, text="🗑 Eliminar", bootstyle="danger", command=self.delete_tarea).pack(side="left", padx=6)
+        ttk.Button(btn_frame, text="⬅ Volver", bootstyle="secondary", command=lambda: controller.show_frame("MainMenuFrame")).pack(side="right", padx=6)
+        self.lb = tk.Listbox(self, height=16, bg="#fff", fg="#000", selectbackground="#bcd")
+        self.lb.pack(fill="both", expand=True, pady=6)
+        self.tareas = []
+    def toast(self, msg):
+        ToastNotification(title="✔ Acción", message=msg, duration=2000, bootstyle="info").show()
+    def flash(self):
+        self.lb.config(bg="#e8f5e9")
+        self.after(150, lambda: self.lb.config(bg="#fff"))
+    def on_show(self):
+        self.lb.delete(0, "end")
+        for t in self.tareas:
+            estado = "✔" if t["completada"] else "✖"
+            self.lb.insert("end", f"{estado}  {t['texto']}")
+    def add_tarea(self):
+        txt = simpledialog.askstring("Nueva tarea", "Escribe la tarea:")
+        if not txt:
+            return
+        self.tareas.append({"texto": txt, "completada": False})
+        self.on_show()
+        self.flash()
+        self.toast("Tarea agregada")
+    def complete_tarea(self):
+        sel = self.lb.curselection()
+        if not sel:
+            messagebox.showinfo("Aviso", "Selecciona una tarea primero")
+            return
+        self.tareas[sel[0]]["completada"] = True
+        self.on_show()
+        self.toast("Tarea completada")
+    def delete_tarea(self):
+        sel = self.lb.curselection()
+        if not sel:
+            messagebox.showinfo("Aviso", "Selecciona una tarea primero")
+            return
+        if messagebox.askyesno("Confirmar", "¿Seguro que deseas eliminar esta tarea?"):
+            self.tareas.pop(sel[0])
+            self.on_show()
+            self.toast("Tarea eliminada")
+
+# ---------- COMPRAS FRAME ----------
+
+class ComprasFrame(ttk.Frame):
+    def __init__(self, parent, controller):
+        super().__init__(parent, padding=10)
+        self.controller = controller
+
+        ttk.Label(self, text="Registro de Compras", font=("Segoe UI Semibold", 16)).pack(pady=10)
+
+        form = ttk.Frame(self)
+        form.pack(fill="x", pady=10)
+
+        ttk.Label(form, text="Producto").grid(row=0, column=0, sticky="w")
+        self.producto_var = tk.StringVar()
+        self.productos_cb = ttk.Combobox(form, textvariable=self.producto_var, state="readonly", width=40)
+        self.productos_cb.grid(row=0, column=1, padx=6, pady=4)
+
+        ttk.Label(form, text="Cantidad").grid(row=1, column=0, sticky="w")
+        self.cantidad_entry = ttk.Entry(form)
+        self.cantidad_entry.grid(row=1, column=1, padx=6, pady=4)
+
+        ttk.Label(form, text="Precio de compra").grid(row=2, column=0, sticky="w")
+        self.precio_entry = ttk.Entry(form)
+        self.precio_entry.grid(row=2, column=1, padx=6, pady=4)
+
+        ttk.Button(self, text="Registrar compra", bootstyle="success", command=self.registrar_compra).pack(pady=10)
+
+        self.lista = ttk.Treeview(self, columns=("producto","cantidad","precio","monto","fecha"), show="headings")
+        for col in self.lista["columns"]:
+            self.lista.heading(col, text=col.capitalize())
+        self.lista.pack(fill="both", expand=True)
+
+    def on_show(self):
+        self.cargar_datos()
+
+    def cargar_datos(self):
+        user = obtener_usuario_supabase(usuario_actual)
+        if not user:
+            return
+        self.empresa_code = user["code"]
+
+        inventario = obtener_inventario_supabase(self.empresa_code)
+        self.productos = {p["nombre"]: p for p in inventario}
+        self.productos_cb["values"] = list(self.productos.keys())
+
+        self.actualizar_historial()
+
+    def actualizar_historial(self):
+        for i in self.lista.get_children():
+            self.lista.delete(i)
+
+        compras = obtener_compras_supabase(self.empresa_code)
+        for c in compras:
+            self.lista.insert("", "end", values=(
+                c["producto"],
+                c["cantidad"],
+                f"${c['precio_compra']:.2f}",
+                f"${c['monto']:.2f}",
+                c["fecha"]
+            ))
+
+    def registrar_compra(self):
+        user = obtener_usuario_supabase(usuario_actual)
+        if not user or user["role"] != "admin":
+            messagebox.showerror("Permiso denegado", "Solo el ADMIN puede registrar compras.")
+            return
+
+        producto = self.producto_var.get()
+        if producto not in self.productos:
+            messagebox.showerror("Error", "Selecciona un producto válido.")
+            return
+
+        try:
+            cantidad = int(self.cantidad_entry.get())
+            precio = float(self.precio_entry.get())
+        except:
+            messagebox.showerror("Error", "Cantidad o precio inválidos.")
+            return
+
+        if cantidad <= 0 or precio <= 0:
+            messagebox.showerror("Error", "Cantidad y precio deben ser mayores a cero.")
+            return
+
+        prod = self.productos[producto]
+        nuevo_stock = prod["cantidad"] + cantidad
+
+        actualizar_inventario_supabase(
+            prod["id"],
+            {"cantidad": nuevo_stock}
+        )
+
+        fecha, hora = now_iso()
+        monto = cantidad * precio
+
+        compra = {
+            "producto": producto,
+            "cantidad": cantidad,
+            "precio_compra": precio,
+            "monto": monto,
+            "fecha": fecha,
+            "hora": hora,
+            "empresa_code": self.empresa_code,
+            "user": usuario_actual
+        }
+
+        registrar_compra_supabase(compra)
+
+        messagebox.showinfo("Compra registrada", "La compra fue registrada y el inventario actualizado.")
+        
+        self.producto_var.set("")
+        self.cantidad_entry.delete(0, "end")
+        self.precio_entry.delete(0, "end")
+        self.cargar_datos()
+
+
+class InventarioFrame(ttk.Frame):
+    def __init__(self, parent, controller):
+        super().__init__(parent, padding=10)
+        self.controller = controller
+        header = ttk.Frame(self)
+        header.pack(fill="x")
+        ttk.Label(header, text="Inventario", font=("Segoe UI Semibold", 14)).pack(side="left")
+        btns = ttk.Frame(header)
+        btns.pack(side="right")
+        ttk.Button(btns, text="Agregar", bootstyle="success", command=self.add_producto).pack(side="left", padx=4)
+        ttk.Button(btns, text="Editar", bootstyle="warning", command=self.edit_producto).pack(side="left", padx=4)
+        ttk.Button(btns, text="Eliminar", bootstyle="danger", command=self.delete_producto).pack(side="left", padx=4)
+        ttk.Button(btns, text="Exportar Excel", bootstyle="info", command=self.exportar_excel).pack(side="left", padx=4)
+        ttk.Button(btns, text="Importar Excel", bootstyle="secondary", command=self.importar_excel).pack(side="left", padx=4)
+        ttk.Button(btns, text="Volver", bootstyle="secondary", command=lambda: controller.show_frame("MainMenuFrame")).pack(side="left", padx=4)
+        search_frame = ttk.Frame(self)
+        search_frame.pack(fill="x", pady=8)
+        ttk.Label(search_frame, text="Buscar:").pack(side="left", padx=6)
+        self.entry_buscar = ttk.Entry(search_frame)
+        self.entry_buscar.pack(side="left", fill="x", expand=True, padx=6)
+        self.entry_buscar.bind("<KeyRelease>", self.filtrar_productos)
+        ttk.Label(search_frame, text="/ Código:").pack(side="left", padx=6)
+        self.entry_buscar_codigo = ttk.Entry(search_frame, width=20)
+        self.entry_buscar_codigo.pack(side="left", padx=6)
+        self.entry_buscar_codigo.bind("<Return>", self.buscar_por_codigo)
+        body = ttk.Frame(self)
+        body.pack(fill="both", expand=True)
+        body.columnconfigure(0, weight=1)
+        body.columnconfigure(1, weight=0)
+        self.lb = tk.Listbox(body, height=18)
+        self.lb.grid(row=0, column=0, sticky="nsew", padx=(0,8))
+        self.preview_frame = ttk.Frame(body, width=300)
+        self.preview_frame.grid(row=0, column=1, sticky="n")
+        self.lbl_preview_img = ttk.Label(self.preview_frame)
+        self.lbl_preview_img.pack(pady=8)
+        self.lbl_preview_bar = ttk.Label(self.preview_frame)
+        self.lbl_preview_bar.pack(pady=8)
+    def on_show(self):
+        self.entry_buscar.delete(0, tk.END)
+        self.entry_buscar_codigo.delete(0, tk.END)
+        user = obtener_usuario_supabase(usuario_actual)
+        code = user["code"]
+        self.productos_empresa = obtener_inventario_supabase(code)
+        refresh_listbox(self.lb, self.productos_empresa, lambda p: f"{p['nombre']} | Cant: {p['cantidad']} | Precio: ${p['precio']:.2f}")
+    def filtrar_productos(self, event=None):
+        filtro = self.entry_buscar.get().lower()
+        lst = [p for p in self.productos_empresa if filtro in p["nombre"].lower()]
+        refresh_listbox(self.lb, lst, lambda p: f"{p['nombre']} | Cant: {p['cantidad']} | Precio: ${p['precio']:.2f}")
+    def add_producto(self):
+        win = tk.Toplevel()
+        win.title("Agregar Producto")
+        win.geometry("460x480")
+        ttk.Label(win, text="Nombre:").pack(pady=4)
+        ent_nombre = ttk.Entry(win)
+        ent_nombre.pack(fill="x", padx=12)
+        ttk.Label(win, text="Cantidad:").pack(pady=4)
+        ent_cant = ttk.Entry(win)
+        ent_cant.pack(fill="x", padx=12)
+        ttk.Label(win, text="Precio:").pack(pady=4)
+        ent_precio = ttk.Entry(win)
+        ent_precio.pack(fill="x", padx=12)
+        ttk.Label(win, text="Imagen (opcional):").pack(pady=6)
+        btn_img_prod = ttk.Button(win, text="Adjuntar imagen", command=lambda: setattr(win, "ruta_img_prod", select_image_file()))
+        btn_img_prod.pack(padx=12)
+        win.ruta_img_prod = None
+        ttk.Label(win, text="Código de barras (opcional):").pack(pady=6)
+        ent_codigo = ttk.Entry(win)
+        ent_codigo.pack(fill="x", padx=12)
+        def guardar():
+            nombre = ent_nombre.get().strip()
+            try:
+                cantidad = int(ent_cant.get().strip())
+                precio = float(ent_precio.get().strip())
+            except:
+                messagebox.showerror("Error", "Cantidad o precio inválidos.")
+                return
+            if not nombre:
+                messagebox.showerror("Error", "Nombre requerido.")
+                return
+            user = obtener_usuario_supabase(usuario_actual)
+            code = user["code"]
+            producto = {"nombre": nombre, "cantidad": cantidad, "precio": precio, "empresa_code": code, "imagen": win.ruta_img_prod, "barcode_text": ent_codigo.get().strip() or None, "barcode": None}
+            agregar_inventario_supabase(producto)
+            win.destroy()
+            self.on_show()
+        ttk.Button(win, text="Guardar producto", bootstyle="success", command=guardar).pack(pady=12)
+    def edit_producto(self):
+        sel = self.lb.curselection()
+        if not sel:
+            return
+        p = self.productos_empresa[sel[0]]
+        win = tk.Toplevel()
+        win.title("Editar producto")
+        win.geometry("460x480")
+        ttk.Label(win, text="Nombre (no editable):").pack(pady=4)
+        ttk.Label(win, text=p["nombre"]).pack(pady=4)
+        ttk.Label(win, text="Cantidad:").pack(pady=4)
+        ent_cant = ttk.Entry(win)
+        ent_cant.insert(0, str(p["cantidad"]))
+        ent_cant.pack(fill="x", padx=12)
+        ttk.Label(win, text="Precio:").pack(pady=4)
+        ent_precio = ttk.Entry(win)
+        ent_precio.insert(0, str(p["precio"]))
+        ent_precio.pack(fill="x", padx=12)
+        def guardar():
+            try:
+                nueva_c = int(ent_cant.get().strip())
+                nuevo_p = float(ent_precio.get().strip())
+            except:
+                messagebox.showerror("Error", "Valores inválidos.")
+                return
+            actualizar_inventario_supabase(p["id"], {"cantidad": nueva_c, "precio": nuevo_p})
+            win.destroy()
+            self.on_show()
+        ttk.Button(win, text="Guardar cambios", bootstyle="success", command=guardar).pack(pady=12)
+    def delete_producto(self):
+        sel = self.lb.curselection()
+        if not sel:
+            return
+        if not messagebox.askyesno("Confirmar", "¿Eliminar producto?"):
+            return
+        p = self.productos_empresa[sel[0]]
+        try:
+            if p.get("barcode") and os.path.exists(p.get("barcode")):
+                os.remove(p.get("barcode"))
+        except:
+            pass
+        eliminar_inventario_supabase(p["id"])
+        self.on_show()
+    def buscar_por_codigo(self, event=None):
+        codigo = self.entry_buscar_codigo.get().strip()
+        if not codigo:
+            return
+        user = obtener_usuario_supabase(usuario_actual)
+        code = user["code"]
+        invent = obtener_inventario_supabase(code)
+        encontrado = None
+        for p in invent:
+            if p.get("barcode_text") == codigo:
+                encontrado = p
+                break
+        if not encontrado:
+            messagebox.showinfo("No encontrado", "Código no registrado.")
+            return
+        refresh_listbox(self.lb, [encontrado], lambda p: f"{p['nombre']} | Cant: {p['cantidad']} | Precio: ${p['precio']:.2f}")
+    def exportar_excel(self):
+        user = obtener_usuario_supabase(usuario_actual)
+        code = user["code"]
+        invent_db = obtener_inventario_supabase(code)
+        exportar_inventario_excel(invent_db)
+    def importar_excel(self):
+        user = obtener_usuario_supabase(usuario_actual)
+        code = user["code"]
+        importar_inventario_excel(code)
+        self.on_show()
+
+class ReportesFrame(ttk.Frame):
+    def __init__(self, parent, controller):
+        super().__init__(parent, padding=10)
+        self.controller = controller
+        ttk.Label(self, text="Reportes", font=("Segoe UI Semibold", 14)).pack(pady=6, anchor="w")
+        frame = ttk.Frame(self)
+        frame.pack(fill="x", pady=6)
+        ttk.Button(frame, text="Ventas (día/sem/mes/año)", bootstyle="primary", command=self.graf_ventas_options).pack(side="left", padx=4)
+        ttk.Button(frame, text="Gastos (día/sem/mes/año)", bootstyle="warning", command=self.graf_gastos_options).pack(side="left", padx=4)
+        ttk.Button(frame, text="Ganancias (mes)", bootstyle="success", command=self.graf_ganancias_mes).pack(side="left", padx=4)
+        ttk.Button(frame, text="Comparar Ventas vs Gastos (mes)", bootstyle="info", command=self.comparar_ventas_gastos_mes).pack(side="left", padx=4)
+        ttk.Button(frame, text="Inventario (valorización)", bootstyle="secondary", command=self.graf_inventario_valor).pack(side="left", padx=4)
+        ttk.Button(self, text="Volver", bootstyle="danger", command=lambda: controller.show_frame("MainMenuFrame")).pack(pady=8)
+        self.txt = tk.Text(self, height=14)
+        self.txt.pack(fill="both", expand=True, padx=6, pady=6)
+    def on_show(self):
+        user = obtener_usuario_supabase(usuario_actual)
+        if user["role"] != "admin":
+            messagebox.showerror("Acceso denegado", "Solo dueños pueden ver reportes.")
+            self.controller.show_frame("MainMenuFrame")
+            return
+        self.set_text(self.resumen_general())
+    def set_text(self, text):
+        self.txt.config(state="normal")
+        self.txt.delete("1.0", tk.END)
+        self.txt.insert("1.0", text)
+        self.txt.config(state="disabled")
+    def resumen_general(self):
+        user = obtener_usuario_supabase(usuario_actual)
+        code = user["code"]
+        ventas_db = obtener_ventas_supabase(code)
+        gastos_db = obtener_gastos_supabase(code)
+        invent_db = obtener_inventario_supabase(code)
+        total_v = sum(v["monto"] for v in ventas_db)
+        total_g = sum(g["monto"] for g in gastos_db)
+        valor_inv = sum(p["cantidad"] * p["precio"] for p in invent_db)
+        text = (f"--- Resumen General ---\nVentas totales: ${total_v:.2f}\nGastos totales: ${total_g:.2f}\nGanancia neta: ${(total_v - total_g):.2f}\nValor inventario: ${valor_inv:.2f}\n\nProductos en inventario:\n")
+        for p in invent_db:
+            text += f" - {p['nombre']} | Cant: {p['cantidad']} | Precio: ${p['precio']:.2f}\n"
+        return text
+    def graf_ventas_options(self):
+        user = obtener_usuario_supabase(usuario_actual)
+        code = user["code"]
+        ventas_db = obtener_ventas_supabase(code)
+        self._period_selector(lambda per: plot_series(f"Ventas por {per}", aggregate_by_period_supabase(ventas_db, per), ylabel="Ventas"))
+    def graf_gastos_options(self):
+        user = obtener_usuario_supabase(usuario_actual)
+        code = user["code"]
+        gastos_db = obtener_gastos_supabase(code)
+        self._period_selector(lambda per: plot_series(f"Gastos por {per}", aggregate_by_period_supabase(gastos_db, per), ylabel="Gastos"))
+    def _period_selector(self, callback):
+        win = tk.Toplevel()
+        win.title("Seleccionar periodo")
+        ttk.Label(win, text="Selecciona periodo:").pack(pady=6)
+        for p in ("day","week","month","year"):
+            ttk.Button(win, text=p.capitalize(), command=lambda per=p: (callback(per), win.destroy())).pack(fill="x", padx=10, pady=4)
+    def graf_ganancias_mes(self):
+        user = obtener_usuario_supabase(usuario_actual)
+        code = user["code"]
+        ventas_db = obtener_ventas_supabase(code)
+        gastos_db = obtener_gastos_supabase(code)
+        agg_v = aggregate_by_period_supabase(ventas_db, "month")
+        agg_g = aggregate_by_period_supabase(gastos_db, "month")
+        keys = sorted(set(agg_v.keys()) | set(agg_g.keys()))
+        gan = OrderedDict()
+        for k in keys:
+            gan[k] = agg_v.get(k,0) - agg_g.get(k,0)
+        plot_series("Ganancias por mes", gan, ylabel="Ganancias")
+    def comparar_ventas_gastos_mes(self):
+        user = obtener_usuario_supabase(usuario_actual)
+        code = user["code"]
+        ventas_db = obtener_ventas_supabase(code)
+        gastos_db = obtener_gastos_supabase(code)
+        agg_v = aggregate_by_period_supabase(ventas_db, "month")
+        agg_g = aggregate_by_period_supabase(gastos_db, "month")
+        plot_bar_compare("Ventas vs Gastos (por mes)", agg_v, agg_g, label1="Ventas", label2="Gastos", ylabel="Monto")
+    def graf_inventario_valor(self):
+        user = obtener_usuario_supabase(usuario_actual)
+        code = user["code"]
+        invent_db = obtener_inventario_supabase(code)
+        data = OrderedDict()
+        for p in invent_db:
+            data[p['nombre']] = p['cantidad'] * p['precio']
+        if not data:
+            messagebox.showinfo("Inventario", "No hay productos en inventario.")
+            return
+        fig, ax = plt.subplots(figsize=(9,4))
+        names = list(data.keys())
+        vals = list(data.values())
+        ax.bar(range(len(names)), vals)
+        ax.set_xticks(range(len(names)))
+        ax.set_xticklabels(names, rotation=45, ha="right")
+        ax.set_title("Valor por producto (cantidad * precio)")
+        ax.set_ylabel("Valor")
+        fig.tight_layout()
+        win = tk.Toplevel()
+        win.title("Valor Inventario")
+        canvas = FigureCanvasTkAgg(fig, master=win)
+        canvas.draw()
+        canvas.get_tk_widget().pack(fill="both", expand=True)
+
+class NotifsFrame(ttk.Frame):
+    def __init__(self, parent, controller):
+        super().__init__(parent, padding=10)
+        self.controller = controller
+        ttk.Label(self, text="Notificaciones", font=("Segoe UI Semibold", 14)).pack(pady=6)
+        self.txt = tk.Text(self, height=18)
+        self.txt.pack(fill="both", expand=True, padx=6, pady=6)
+        ttk.Button(self, text="Volver", bootstyle="danger", command=lambda: controller.show_frame("MainMenuFrame")).pack(pady=6)
+    def on_show(self):
+        user = obtener_usuario_supabase(usuario_actual)
+        if user["role"] != "admin":
+            messagebox.showerror("Acceso denegado", "No tienes permiso para ver las notificaciones.")
+            self.controller.show_frame("MainMenuFrame")
+            return
+        code = user["code"]
+        notifs = obtener_notificaciones_supabase(code)
+        text = "--- Notificaciones ---\n\n"
+        for n in notifs:
+            text += f"[{n['fecha']}] {n['mensaje']}\n"
+        self.txt.config(state="normal")
+        self.txt.delete("1.0", tk.END)
+        self.txt.insert("1.0", text)
+        self.txt.config(state="disabled")
+
+# -------------------------
+# EXPORT / IMPORT EXCEL helpers (reuse earlier functions with supabase)
+# -------------------------
+def exportar_inventario_excel(inventario_filtrado):
+    ruta = filedialog.asksaveasfilename(defaultextension=".xlsx", filetypes=[("Excel", "*.xlsx")])
+    if not ruta:
+        return
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Inventario"
+    ws.append(["Nombre", "Cantidad", "Precio", "Imagen", "Empresa Code", "Barcode Path", "Barcode Text"])
+    for p in inventario_filtrado:
+        ws.append([p.get("nombre"), p.get("cantidad"), p.get("precio"), p.get("imagen"), p.get("empresa_code"), p.get("barcode"), p.get("barcode_text")])
+    wb.save(ruta)
+    messagebox.showinfo("Éxito", "Inventario exportado correctamente.")
+
+def importar_inventario_excel(empresa_code):
+    ruta = filedialog.askopenfilename(filetypes=[("Excel", "*.xlsx")])
+    if not ruta:
+        return
+    try:
+        wb = load_workbook(ruta)
+        ws = wb.active
+    except:
+        messagebox.showerror("Error", "Archivo Excel inválido.")
+        return
+    nuevos = []
+    for i, row in enumerate(ws.iter_rows(values_only=True)):
+        if i == 0: continue
+        if not row or len(row) < 3: continue
+        nombre = row[0]
+        cantidad = row[1] if len(row) > 1 else 0
+        precio = row[2] if len(row) > 2 else 0.0
+        imagen = row[3] if len(row) > 3 else None
+        code_excel = row[4] if len(row) > 4 else empresa_code
+        barcode_path = row[5] if len(row) > 5 else None
+        barcode_text = row[6] if len(row) > 6 else None
+        if not nombre:
+            continue
+        nuevos.append({"nombre": nombre, "cantidad": int(cantidad), "precio": float(precio), "imagen": imagen, "empresa_code": code_excel if code_excel else empresa_code, "barcode": barcode_path, "barcode_text": barcode_text})
+    for p in nuevos:
+        if not p.get("barcode_text") or p.get("barcode_text").strip() == "":
+            p["barcode_text"] = f"{''.join(e for e in p['nombre'] if e.isalnum())}{random.randint(1000,9999)}"
+        if not p.get("barcode"):
+            p["barcode"] = generar_codigo_barras(p["barcode_text"])
+        # insert into supabase
+        agregar_inventario_supabase(p)
+    messagebox.showinfo("Éxito", "Inventario importado correctamente.")
+
+# -------------------------
+# MAIN
+# -------------------------
+if __name__ == "__main__":
+    import types
+    app = ProductivaApp()
+    aplicar_icono(app)
+    # Replace show_frame safely to ensure topbar uses Supabase
+    def _show_frame_supabase(self, name):
+        frame = self.frames.get(name)
+        if not frame:
+            return
+        frame.tkraise()
+        if hasattr(frame, "on_show"):
+            try:
+                frame.on_show()
+            except Exception as e:
+                print("Error en on_show():", e)
+        global usuario_actual
+        if usuario_actual:
+            try:
+                uinfo = obtener_usuario_supabase(usuario_actual) or {}
+                code = uinfo.get("code", "")
+                role = uinfo.get("role", "")
+                self.lbl_user.config(text=f"{usuario_actual} • {role} • {code}")
+            except Exception as e:
+                print("No se pudo obtener info de usuario para topbar:", e)
+                self.lbl_user.config(text=f"{usuario_actual} • (info no disponible)")
+        else:
+            self.lbl_user.config(text="No conectado")
+    app.show_frame = types.MethodType(_show_frame_supabase, app)
+    try:
+        app.mainloop()
+    except KeyboardInterrupt:
+        pass
+
+
+
+
+
+
+
+
+altair==6.0.0
+annotated-doc==0.0.4
+annotated-types==0.7.0
+anyio==4.11.0
+attrs==25.4.0
+blinker==1.9.0
+cachetools==6.2.6
+certifi==2025.11.12
+cffi==2.0.0
+charset-normalizer==3.4.4
+click==8.3.1
+colorama==0.4.6
+contourpy==1.3.3
+cryptography==46.0.3
+customtkinter==5.2.2
+cycler==0.12.1
+darkdetect==0.8.0
+deprecation==2.1.0
+et_xmlfile==2.0.0
+fastapi==0.122.0
+Flask==3.1.2
+fonttools==4.60.1
+gitdb==4.0.12
+GitPython==3.1.46
+h11==0.16.0
+h2==4.3.0
+hpack==4.1.0
+httpcore==1.0.9
+httpx==0.28.1
+hyperframe==6.1.0
+idna==3.11
+itsdangerous==2.2.0
+Jinja2==3.1.6
+jsonschema==4.26.0
+jsonschema-specifications==2025.9.1
+kiwisolver==1.4.9
+MarkupSafe==3.0.3
+matplotlib==3.10.7
+multidict==6.7.0
+narwhals==2.16.0
+numpy==2.2.6
+opencv-python==4.12.0.88
+openpyxl==3.1.5
+packaging==25.0
+pandas==2.3.3
+pillow==12.0.0
+postgrest==2.24.0
+propcache==0.4.1
+protobuf==6.33.5
+pyarrow==23.0.0
+pycparser==2.23
+pydantic==2.12.5
+pydantic_core==2.41.5
+pydeck==0.9.1
+PyJWT==2.10.1
+pyparsing==3.2.5
+python-barcode==0.16.1
+python-dateutil==2.9.0.post0
+pytz==2025.2
+pyzbar==0.1.9
+realtime==2.24.0
+referencing==0.37.0
+reportlab==4.4.5
+requests==2.32.5
+rpds-py==0.30.0
+six==1.17.0
+smmap==5.0.2
+sniffio==1.3.1
+starlette==0.50.0
+storage3==2.24.0
+streamlit==1.53.1
+StrEnum==0.4.15
+supabase==2.24.0
+supabase-auth==2.24.0
+supabase-functions==2.24.0
+tenacity==9.1.2
+toml==0.10.2
+tornado==6.5.4
+ttkbootstrap==1.19.0
+typing-inspection==0.4.2
+typing_extensions==4.15.0
+tzdata==2025.3
+urllib3==2.6.3
+uvicorn==0.38.0
+watchdog==6.0.0
+websockets==15.0.1
+Werkzeug==3.1.4
+yarl==1.22.0
